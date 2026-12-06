@@ -36,6 +36,7 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 - `pipeline.py`: generación de datos, extracción, embeddings y manifiesto.
 - `etl.py`, `token_chunking.py` y `processor_lambda.py`: extracción, límite real de tokens, embeddings y métricas.
 - `quality_distribution.py`: distribución y heurísticas del conjunto inicial.
+- `hybrid_search.py`: consulta exploratoria que combina coincidencia textual y kNN.
 - `snapshot_schedule.py`: configuración y consulta de la política diaria de snapshots.
 - `deploy_processor.py` y `demo_formats.py`: actualización del procesador y generación de documentos de prueba.
 - `test_etl.py`: pruebas de limpieza y división de texto.
