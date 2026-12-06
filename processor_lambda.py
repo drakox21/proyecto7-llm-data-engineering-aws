@@ -6,6 +6,7 @@ import os
 import time
 import pathlib
 import boto3
+from botocore.exceptions import ClientError
 from etl import extract_document
 
 s3 = boto3.client('s3')
@@ -48,10 +49,17 @@ def save_image(document_digest, name, data):
     key = 'processed/media/%s/%s%s' % (document_digest, image_digest, safe_suffix)
     s3.put_object(Bucket=BUCKET, Key=key, Body=data)
     text = ''
+    status = 'Sin texto OCR reconocido o formato no compatible con OCR.'
     if suffix in ('.png', '.jpg', '.jpeg') and len(data) <= 5 * 1024 * 1024:
-        result = textract.detect_document_text(Document={'Bytes': data})
-        text = ' '.join(b['Text'] for b in result.get('Blocks', []) if b.get('BlockType') == 'LINE')
-    return 'Imagen extraída %s. S3: %s. %s' % (name, key, ('Texto OCR: ' + text) if text else 'Sin texto OCR reconocido o formato no compatible con OCR.')
+        try:
+            result = textract.detect_document_text(Document={'Bytes': data})
+            text = ' '.join(b['Text'] for b in result.get('Blocks', []) if b.get('BlockType') == 'LINE')
+        except ClientError as error:
+            if error.response['Error']['Code'] not in ('AccessDeniedException', 'UnauthorizedOperation'):
+                raise
+            status = 'OCR no disponible por permisos; imagen conservada.'
+            print(json.dumps({'image_ocr_status': 'access_denied', 'image_key': key}))
+    return 'Imagen extraída %s. S3: %s. %s' % (name, key, ('Texto OCR: ' + text) if text else status)
 
 
 def handler(event, context):
