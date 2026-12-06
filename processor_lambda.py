@@ -8,6 +8,7 @@ import pathlib
 import boto3
 from botocore.exceptions import ClientError
 from etl import extract_document
+from token_chunking import embed_chunks
 
 s3 = boto3.client('s3')
 bedrock = boto3.client('bedrock-runtime')
@@ -64,50 +65,61 @@ def save_image(document_digest, name, data):
 
 def handler(event, context):
     started = time.monotonic()
+    stage = {'ReadMs': 0, 'ExtractionMs': 0, 'EmbeddingMs': 0, 'WriteMs': 0}
+    chunks, tokens = [], 0
     key = event['key']
     if not key.startswith('raw/') or '/' in key[4:] or not key.lower().endswith(('.html', '.pdf', '.docx')):
         raise ValueError('Clave no admitida')
     try:
+        stage_start = time.monotonic()
         raw = s3.get_object(Bucket=BUCKET, Key=key)['Body'].read()
+        stage['ReadMs'] = round((time.monotonic()-stage_start)*1000, 1)
         sha = hashlib.sha256(raw).hexdigest()
+        stage_start = time.monotonic()
         title, sections = extract_document(raw, key, pdf_ocr=lambda: pdf_ocr(key),
             image_handler=lambda name, data: save_image(sha, name, data))
-        chunks, tokens = [], 0
-        for section in sections:
+        stage['ExtractionMs'] = round((time.monotonic()-stage_start)*1000, 1)
+        stage_start = time.monotonic()
+        def embed(heading, text):
+            nonlocal tokens
             response = bedrock.invoke_model(modelId=MODEL, body=json.dumps({
-                'inputText': section['section'] + '. ' + section['text'],
-                'dimensions': 256, 'normalize': True}))
+                'inputText': heading + '. ' + text, 'dimensions': 256, 'normalize': True}))
             data = json.loads(response['body'].read())
             tokens += data['inputTextTokenCount']
-            item = {'document_id': key, 'title': title, 'section': section['section'],
-                    'text': section['text'], 'vector': data['embedding'],
-                    'source_sha256': sha, 'model': MODEL}
-            if chunks and len((chunks[-1]['text']+' '+item['text']).split()) <= 150 and sum(a*b for a,b in zip(chunks[-1]['vector'],item['vector'])) > .93:
-                prior = chunks[-1]
-                prior['text'] += ' ' + item['text']
-                prior['section'] += ' + ' + item['section']
-                vector = [(a+b)/2 for a,b in zip(prior['vector'],item['vector'])]
-                norm = math.sqrt(sum(x*x for x in vector))
-                prior['vector'] = [x/norm for x in vector]
-            else:
+            return data['embedding'], data['inputTextTokenCount']
+        for section in sections:
+            for part in embed_chunks(section['section'], section['text'], embed):
+                item = {'document_id': key, 'title': title, **part, 'source_sha256': sha, 'model': MODEL}
+                if chunks and sum(a*b for a,b in zip(chunks[-1]['vector'],item['vector'])) > .93:
+                    prior = chunks[-1]
+                    combined_section = prior['section'] + ' + ' + item['section']
+                    combined_text = prior['text'] + ' ' + item['text']
+                    vector, count = embed(combined_section, combined_text)
+                    if count <= 150:
+                        prior.update({'section': combined_section, 'text': combined_text, 'vector': vector, 'input_tokens': count})
+                        continue
                 chunks.append(item)
+        stage['EmbeddingMs'] = round((time.monotonic()-stage_start)*1000, 1)
         for i, chunk in enumerate(chunks):
             chunk['section'] += ' [fragmento %03d]' % (i+1)
         output = 'processed/incremental/' + key.split('/')[-1] + '.json'
+        stage_start = time.monotonic()
         s3.put_object(Bucket=BUCKET, Key=output, Body=json.dumps(chunks).encode())
+        stage['WriteMs'] = round((time.monotonic()-stage_start)*1000, 1)
         metrics = {'Documents': 1, 'Chunks': len(chunks), 'Tokens': tokens, 'Failures': 0,
-                   'DurationMs': round((time.monotonic()-started)*1000, 1)}
+                   'DurationMs': round((time.monotonic()-started)*1000, 1), **stage}
         result = {'source': key, 'output': output, 'chunks': len(chunks)}
     except Exception:
-        metrics = {'Documents': 1, 'Chunks': 0, 'Tokens': 0, 'Failures': 1,
-                   'DurationMs': round((time.monotonic()-started)*1000, 1)}
+        metrics = {'Documents': 1, 'Chunks': len(chunks), 'Tokens': tokens, 'Failures': 1,
+                   'DurationMs': round((time.monotonic()-started)*1000, 1), **stage}
         raise
     finally:
         metrics['_aws'] = {'Timestamp': int(time.time()*1000), 'CloudWatchMetrics': [{
             'Namespace': 'BSG/LLMPipeline', 'Dimensions': [[]], 'Metrics': [
                 {'Name': 'Documents', 'Unit': 'Count'}, {'Name': 'Chunks', 'Unit': 'Count'},
                 {'Name': 'Tokens', 'Unit': 'Count'}, {'Name': 'Failures', 'Unit': 'Count'},
-                {'Name': 'DurationMs', 'Unit': 'Milliseconds'}]}]}
+                {'Name': 'DurationMs', 'Unit': 'Milliseconds'},
+                *[{'Name': name, 'Unit':'Milliseconds'} for name in stage]]}]}
         print(json.dumps(metrics))
     return result
 
