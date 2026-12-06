@@ -104,7 +104,7 @@ El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético; el flu
 
 ## PDF, DOCX y snapshots programados
 
-El 6 de diciembre de 2026 se desplegó la Lambda con `pypdf` y se probaron cuatro casos de extracción. Dos documentos sintéticos, `raw/demo-formato.pdf` y `raw/demo-formato.docx`, recorrieron S3, Step Functions, Lambda, Bedrock y OpenSearch; cada uno produjo un fragmento indexado. El procesamiento inicial de 300 HTML y 900 fragmentos es una cifra histórica, anterior a estos documentos de prueba.
+El 6 de diciembre de 2026 se desplegó la Lambda con `pypdf` y se probaron cuatro casos de extracción. Dos documentos sintéticos, `raw/demo-formato.pdf` y `raw/demo-formato.docx`, recorrieron S3, Step Functions, Lambda, Bedrock y OpenSearch; cada uno produjo un fragmento indexado y fue reprocesado correctamente. El índice cuenta con 902 fragmentos tras esas pruebas. El procesamiento inicial de 300 HTML y 900 fragmentos es una cifra histórica, anterior a estos documentos de prueba.
 
 ```bash
 python -m pip install -r requirements.txt
@@ -116,6 +116,8 @@ python lifecycle.py delete raw/ejemplo.pdf
 ```
 
 Use `add` solo para claves nuevas y `reprocess` o `delete` para claves existentes. Se valida el archivo antes de sobrescribir el original. La eliminación es lógica y conserva versiones de S3. Los datos DOCX de tablas no se extraen. Los PDF escaneados requieren OCR externo y no se indexan silenciosamente.
+
+Para actualizar únicamente la Lambda existente desde CloudShell, instala primero las dependencias y prepara el paquete con `processor_lambda.py` como `lambda_function.py`, `etl.py` y el directorio `pypdf` en la raíz del ZIP. Después ejecuta `python deploy_processor.py processor-formats.zip`. No es necesario ejecutar `deploy.py` ni recrear la máquina de estados para esta actualización.
 
 La política nativa `bsg-copia-diaria` está habilitada en OpenSearch 2.17 y programa una copia de `bsg-manuales-v1` en el repositorio S3 `bsg-proyecto7` diariamente a las **02:00, hora de Lima**. El primer disparo programado todavía no se ha verificado; la copia manual y su restauración fueron verificadas por separado. Consultar con `python snapshot_schedule.py status`. OpenSearch mostró los valores predeterminados de eliminación `min_count=1`, `max_count=400`; no hay límite por edad configurado. Las copias y las versiones del bucket pueden generar almacenamiento adicional, por lo que debe revisarse la retención y el gasto. La política depende de que el dominio continúe activo y saludable.
 
