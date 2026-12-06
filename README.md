@@ -18,7 +18,7 @@ flowchart LR
  J --> F
 ```
 
-El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y divide cada uno en secciones. Genera vectores normalizados de 256 dimensiones y compara secciones vecinas, fusionándolas si su similitud coseno supera 0,93. Guarda los fragmentos y el manifiesto en S3. `indexer.py` crea el índice vectorial y carga los fragmentos; también ejecuta una consulta de ejemplo. `deploy.py` configura la Lambda de procesamiento y Step Functions; `link-index.py` añade la Lambda de indexación. La Lambda de procesamiento divide por secciones y **no aplica** la fusión semántica del procesamiento inicial.
+El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y divide cada uno en secciones. Genera vectores normalizados de 256 dimensiones y compara secciones vecinas, fusionándolas si su similitud coseno supera 0,93. Guarda los fragmentos y el manifiesto en S3. `indexer.py` crea el índice vectorial y carga los fragmentos; también ejecuta una consulta de ejemplo. `deploy.py` configura la Lambda de procesamiento y Step Functions; `link-index.py` añade la Lambda de indexación. El procesador incremental limpia HTML con `etl.py`, normaliza Unicode NFC y limita los fragmentos a 150 palabras; fusiona secciones adyacentes si su similitud supera 0,93 y el resultado no supera ese límite. Las palabras son una aproximación, no un recuento exacto de tokens.
 
 ## Resultados observados
 
@@ -30,6 +30,9 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 ## Archivos
 
 - `pipeline.py`: generación de datos, extracción, embeddings y manifiesto.
+- `etl.py` y `processor_lambda.py`: limpieza HTML, fragmentación incremental, embeddings y métricas.
+- `test_etl.py`: pruebas de limpieza y división de texto.
+- `benchmark_manifest.py`: manifiesto del índice y muestra de latencias.
 - `indexer.py`: creación y carga del índice y consulta de ejemplo.
 - `deploy.py`: despliegue inicial de Lambda, roles y Step Functions.
 - `link-index.py`: Lambda de indexación y conexión al flujo.
@@ -60,7 +63,7 @@ python link-index.py
 {"documents":[{"key":"raw/manual-001.html"},{"key":"raw/manual-002.html"}]}
 ```
 
-En la ejecución inicial, la construcción y prueba de la imagen Docker fue satisfactoria; no se desplegó en ECS. Para construirla: `docker build -t bsg-proyecto7 .`.
+La imagen Docker v2 se construyó y ejecutó dos pruebas de extracción correctamente; no se desplegó en ECS. Para construirla: `docker build -t bsg-proyecto7 .`.
 
 ## Altas, reprocesamiento y eliminación
 
@@ -79,9 +82,17 @@ Prueba realizada: alta con **3** fragmentos, reprocesamiento con **2** (se elimi
 
 El proceso es secuencial y no transaccional: no ejecutar operaciones simultáneas sobre un mismo documento. Si falla una operación, puede quedar un estado parcial entre S3 y OpenSearch; revise el estado con `inspect`, el historial de Step Functions y repita el reprocesamiento o la eliminación después de corregir la causa. La indexación sustituye temporalmente fragmentos antiguos antes de completar los nuevos, por lo que puede haber una ventana sin resultados. La eliminación lógica requiere permisos de borrado en S3 y OpenSearch. No es un procedimiento de borrado legal o definitivo.
 
+## Validación, observabilidad y registro del índice
+
+La prueba en AWS cargó un HTML con encabezado, tabla y pie. El resultado conservó dos párrafos de contenido; el reprocesamiento mantuvo dos fragmentos y la eliminación dejó cero. Dos pruebas unitarias pasaron en local y en la imagen Docker v2. La Lambda emite en sus registros CloudWatch métricas EMF de documentos, fragmentos, tokens, fallos y duración por documento; se verificaron eventos con dos fragmentos y cero fallos.
+
+`python benchmark_manifest.py` guarda un manifiesto fechado en `manifests/index_versions/` con documentos, fragmentos, embeddings, firma SHA-256 del conjunto de identificadores y hashes, y una muestra de cinco consultas consecutivas. La captura verificada registró 300 documentos y 900 vectores. Las latencias de cliente fueron 211,64; 28,10; 30,43; 18,76 y 26,10 ms, con mediana 28,10 ms. La medición excluye la generación del embedding de la pregunta, usa una sola consulta repetida y no es un benchmark de carga. No realizar cambios simultáneos en el índice durante la captura. El manifiesto no es una copia restaurable del índice y está limitado a 10 000 fragmentos.
+
+En la ejecución inicial, 18 690 tokens y 900 embeddings equivalen aproximadamente a **USD 0,000415 por 1 000 embeddings**, suponiendo USD 0,02 por millón de tokens; es una estimación de esa ejecución y no incluye otros servicios.
+
 ## Límites y costos
 
-El extractor usa expresiones regulares para el HTML sintético específico, no un parser general; PDF y Word no están implementados. El registro incremental conserva un evento por operación, pero no crea versiones independientes ni snapshots automáticos del índice. No se han realizado benchmarks representativos ni pruebas de alta disponibilidad. Las métricas de demostración de CloudWatch se publicaron manualmente. La comparación formal de modelos y la evaluación rigurosa de recuperación permanecen pendientes.
+El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético. El procesador incremental usa HTMLParser con reglas simples; PDF y Word no están implementados. No se crean snapshots restaurables ni versiones independientes del índice. La evaluación de búsqueda y la medición de latencia son muestras pequeñas; no se han realizado pruebas de alta disponibilidad ni una comparación formal de modelos. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente. El límite de 150 palabras no es una medición exacta de tokens.
 
 Los servicios AWS pueden generar cargos; OpenSearch sigue cobrando mientras el dominio esté activo. Los presupuestos y alertas no detienen recursos automáticamente. Consulta los precios vigentes y elimina los recursos de prueba cuando ya no se necesiten, tras conservar la información que corresponda.
 
