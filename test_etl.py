@@ -2,9 +2,18 @@ import unittest
 import io
 import zipfile
 from etl import extract, extract_document
+from token_chunking import embed_chunks
 
 
 class ExtractionTests(unittest.TestCase):
+    def test_model_token_budget_splits_and_preserves_text(self):
+        text = 'uno dos tres cuatro cinco seis'
+        def fake_embed(section, body):
+            return [1.0], len((section + ' ' + body).split())
+        chunks = embed_chunks('seccion', text, fake_embed, max_tokens=3)
+        self.assertEqual(' '.join(c['text'] for c in chunks), text)
+        self.assertTrue(all(c['input_tokens'] <= 3 for c in chunks))
+
     def test_cleanup_sections_and_utf8(self):
         raw = '<html><header>cabecera</header><h1>Guía</h1><h2>Pasos</h2><p>uno &amp; dos</p><table><tr><td>secreto</td></tr></table><script>mal</script><footer>pie</footer></html>'.encode()
         title, chunks = extract(raw)
