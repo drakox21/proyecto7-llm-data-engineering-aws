@@ -33,6 +33,7 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 - `etl.py` y `processor_lambda.py`: limpieza HTML, fragmentación incremental, embeddings y métricas.
 - `test_etl.py`: pruebas de limpieza y división de texto.
 - `benchmark_manifest.py`: manifiesto del índice y muestra de latencias.
+- `compare_embeddings.py`: comparación pequeña de las dimensiones 256 y 1024 de Titan V2.
 - `indexer.py`: creación y carga del índice y consulta de ejemplo.
 - `deploy.py`: despliegue inicial de Lambda, roles y Step Functions.
 - `link-index.py`: Lambda de indexación y conexión al flujo.
@@ -89,6 +90,8 @@ La prueba en AWS cargó un HTML con encabezado, tabla y pie. El resultado conser
 `python benchmark_manifest.py` guarda un manifiesto fechado en `manifests/index_versions/` con documentos, fragmentos, embeddings, firma SHA-256 del conjunto de identificadores y hashes, y una muestra de cinco consultas consecutivas. La captura verificada registró 300 documentos y 900 vectores. Las latencias de cliente fueron 211,64; 28,10; 30,43; 18,76 y 26,10 ms, con mediana 28,10 ms. La medición excluye la generación del embedding de la pregunta, usa una sola consulta repetida y no es un benchmark de carga. No realizar cambios simultáneos en el índice durante la captura. El manifiesto no es una copia restaurable del índice y está limitado a 10 000 fragmentos.
 
 En la ejecución inicial, 18 690 tokens y 900 embeddings equivalen aproximadamente a **USD 0,000415 por 1 000 embeddings**, suponiendo USD 0,02 por millón de tokens; es una estimación de esa ejecución y no incluye otros servicios.
+
+La comparación de `compare_embeddings.py` usó 10 fragmentos sintéticos y tres preguntas etiquetadas. Titan V2 con 256 y con 1024 dimensiones acertó 3 de 3 en esa muestra. Se hicieron 13 invocaciones por configuración, con 303 tokens y tiempos de 1,37 y 1,42 segundos respectivamente. El resultado se guardó en `reports/v1/comparacion-embeddings.json`. Es una prueba pequeña de configuraciones del mismo modelo, no una comparación entre modelos ni evidencia de calidad general. Titan V1 no apareció en el catálogo de la región usada.
 
 ## Límites y costos
 
