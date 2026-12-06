@@ -32,7 +32,9 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 ## Archivos
 
 - `pipeline.py`: generación de datos, extracción, embeddings y manifiesto.
-- `etl.py` y `processor_lambda.py`: limpieza HTML, fragmentación incremental, embeddings y métricas.
+- `etl.py` y `processor_lambda.py`: extracción de HTML, PDF con texto y DOCX, fragmentación, embeddings y métricas.
+- `snapshot_schedule.py`: configuración y consulta de la política diaria de snapshots.
+- `deploy_processor.py` y `demo_formats.py`: actualización del procesador y generación de documentos de prueba.
 - `test_etl.py`: pruebas de limpieza y división de texto.
 - `benchmark_manifest.py`: manifiesto del índice y muestra de latencias.
 - `compare_embeddings.py`: comparación pequeña de las dimensiones 256 y 1024 de Titan V2.
@@ -50,7 +52,7 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 Se requiere Python 3.12, `boto3` y `urllib3`, credenciales AWS disponibles por los mecanismos estándar de AWS, permisos apropiados, acceso al modelo Titan, un bucket S3 y un dominio OpenSearch existente. Los scripts están orientados a `us-east-2` y al dominio `bsg-llm-demo`. El dominio debe permitir solicitudes firmadas de la identidad correspondiente. Los scripts de despliegue crean o modifican recursos e IAM; revisa sus políticas y nombres antes de ejecutarlos. La infraestructura de S3, OpenSearch y presupuestos se preparó por separado y estos scripts no la crean automáticamente.
 
 ```bash
-python -m pip install boto3 urllib3
+python -m pip install -r requirements.txt
 export AWS_DEFAULT_REGION=us-east-2
 export PROJECT_BUCKET="nombre-de-tu-bucket"
 export AWS_ACCOUNT_ID="tu-id-de-cuenta"
@@ -71,7 +73,7 @@ La imagen Docker v2 se construyó y ejecutó dos pruebas de extracción correcta
 
 ## Altas, reprocesamiento y eliminación
 
-Desde CloudShell, con `PROJECT_BUCKET` y la región configurados, se operan documentos individuales con HTML del formato sintético del proyecto. El flujo se inicia de forma manual mediante el script, no por un portal ni por un evento automático de S3.
+Desde CloudShell, con `PROJECT_BUCKET` y la región configurados, se operan documentos individuales HTML, PDF con texto o DOCX. El flujo se inicia de forma manual mediante el script, no por un portal ni por un evento automático de S3.
 
 ```bash
 python lifecycle.py add raw/ejemplo.html --file ejemplo-v1.html
@@ -98,7 +100,24 @@ La comparación de `compare_embeddings.py` usó 10 fragmentos sintéticos y tres
 
 ## Límites y costos
 
-El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético. El procesador incremental usa HTMLParser con reglas simples; PDF y Word no están implementados. La comparación de modelos y la prueba de carga son exploratorias y pequeñas; no se han realizado pruebas de alta disponibilidad ni una evaluación estadística amplia. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente. El límite de 150 palabras no es una medición exacta de tokens. La copia se creó manualmente; no existe programación automática ni política de retención.
+El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético; el flujo incremental admite también PDF con texto y DOCX. No se realiza OCR: se rechaza el PDF si alguna página carece de texto extraíble; tampoco se admiten PDF cifrados o Word antiguo .doc. DOCX procesa párrafos del cuerpo y omite tablas, encabezados, pies e imágenes. El tamaño máximo es 10 MiB. La comparación de modelos y la prueba de carga son exploratorias y pequeñas; no se han realizado pruebas de alta disponibilidad ni una evaluación estadística amplia. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente. El límite de 150 palabras no es una medición exacta de tokens.
+
+## PDF, DOCX y snapshots programados
+
+El 6 de diciembre de 2026 se desplegó la Lambda con `pypdf` y se probaron cuatro casos de extracción. Dos documentos sintéticos, `raw/demo-formato.pdf` y `raw/demo-formato.docx`, recorrieron S3, Step Functions, Lambda, Bedrock y OpenSearch; cada uno produjo un fragmento indexado. El procesamiento inicial de 300 HTML y 900 fragmentos es una cifra histórica, anterior a estos documentos de prueba.
+
+```bash
+python -m pip install -r requirements.txt
+python demo_formats.py
+python lifecycle.py add raw/ejemplo.pdf --file ejemplo.pdf
+python lifecycle.py reprocess raw/ejemplo.docx --file ejemplo.docx
+python lifecycle.py inspect raw/ejemplo.pdf
+python lifecycle.py delete raw/ejemplo.pdf
+```
+
+Use `add` solo para claves nuevas y `reprocess` o `delete` para claves existentes. Se valida el archivo antes de sobrescribir el original. La eliminación es lógica y conserva versiones de S3. Los datos DOCX de tablas no se extraen. Los PDF escaneados requieren OCR externo y no se indexan silenciosamente.
+
+La política nativa `bsg-copia-diaria` está habilitada en OpenSearch 2.17 y programa una copia de `bsg-manuales-v1` en el repositorio S3 `bsg-proyecto7` diariamente a las **02:00, hora de Lima**. El primer disparo programado todavía no se ha verificado; la copia manual y su restauración fueron verificadas por separado. Consultar con `python snapshot_schedule.py status`. OpenSearch mostró los valores predeterminados de eliminación `min_count=1`, `max_count=400`; no hay límite por edad configurado. Las copias y las versiones del bucket pueden generar almacenamiento adicional, por lo que debe revisarse la retención y el gasto. La política depende de que el dominio continúe activo y saludable.
 
 ## Snapshot, comparación y carga (6 de diciembre de 2026)
 
