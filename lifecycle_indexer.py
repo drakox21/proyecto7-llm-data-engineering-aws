@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import time
 import boto3
 import urllib3
 from botocore.auth import SigV4Auth
@@ -29,7 +30,7 @@ def request(path, payload):
     return json.loads(result.data)
 
 
-def handler(event, context):
+def _index(event, context):
     chunks = []
     for item in event:
         doc = item['source']
@@ -53,4 +54,22 @@ def handler(event, context):
             raise RuntimeError('Error en indexación: ' + json.dumps(result)[:500])
     request('/' + INDEX + '/_refresh', {})
     return {'documents': len(event), 'chunks_indexed': len(chunks)}
+
+
+def handler(event, context):
+    start = time.monotonic()
+    result = None
+    try:
+        result = _index(event, context)
+        return result
+    finally:
+        metrics = {'DocumentsIndexed': (result or {}).get('documents', 0),
+                   'ChunksIndexed': (result or {}).get('chunks_indexed', 0),
+                   'IndexFailures': int(result is None),
+                   'IndexDurationMs': round((time.monotonic()-start)*1000, 1)}
+        metrics['_aws'] = {'Timestamp': int(time.time()*1000), 'CloudWatchMetrics': [{
+            'Namespace':'BSG/LLMPipeline', 'Dimensions':[[]], 'Metrics':[
+                {'Name':'DocumentsIndexed','Unit':'Count'}, {'Name':'ChunksIndexed','Unit':'Count'},
+                {'Name':'IndexFailures','Unit':'Count'}, {'Name':'IndexDurationMs','Unit':'Milliseconds'}]}]}
+        print(json.dumps(metrics))
 
