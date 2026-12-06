@@ -1,26 +1,9 @@
 import os
 import boto3,json,io,zipfile,time
 R='us-east-2';A=os.environ['AWS_ACCOUNT_ID'];B=os.environ['PROJECT_BUCKET'];D='bsg-llm-demo';iam=boto3.client('iam');lm=boto3.client('lambda',region_name=R);sf=boto3.client('stepfunctions',region_name=R);os=boto3.client('opensearch',region_name=R);endpoint=os.describe_domain(DomainName=D)['DomainStatus']['Endpoint']
-code=r'''import boto3,json,hashlib,os,urllib3
-from botocore.auth import SigV4Auth
-from botocore.awsrequest import AWSRequest
-s=boto3.client("s3");session=boto3.Session();http=urllib3.PoolManager();B=os.environ["BUCKET"];E=os.environ["ENDPOINT"]
-def req(method,path,data=None):
- url="https://"+E+path;r=AWSRequest(method=method,url=url,data=data,headers={"Content-Type":"application/json"});SigV4Auth(session.get_credentials().get_frozen_credentials(),"es","us-east-2").add_auth(r);p=r.prepare();response=http.request(method,url,body=p.body,headers=dict(p.headers));
- if response.status>=300:raise RuntimeError("OpenSearch error %s %s"%(response.status,response.data.decode()[:500]))
- return json.loads(response.data)
-def handler(event,context):
- chunks=[]
- for item in event:
-  chunks.extend(json.loads(s.get_object(Bucket=B,Key=item["output"])["Body"].read()))
- for start in range(0,len(chunks),100):
-  lines=[]
-  for item in chunks[start:start+100]:
-   ident=hashlib.sha256((item["document_id"]+"|"+item["section"]).encode()).hexdigest(); lines.extend([json.dumps({"index":{"_index":"bsg-manuales-v1","_id":ident}}),json.dumps(item)])
-  result=req("POST","/_bulk","\n".join(lines)+"\n")
-  if result.get("errors"):raise RuntimeError("bulk indexing errors")
- req("POST","/bsg-manuales-v1/_refresh");print(json.dumps({"documents":len(event),"chunks_indexed":len(chunks)}));return {"documents":len(event),"chunks_indexed":len(chunks)}
-'''
+from pathlib import Path
+code=Path(__file__).with_name('lifecycle_indexer.py').read_text(encoding='utf-8')
+
 role='bsg-proyecto7-lambda'; pol=iam.get_role_policy(RoleName=role,PolicyName='bsg-proyecto7-scoped')['PolicyDocument'];pol['Statement'].extend([{'Effect':'Allow','Action':['s3:GetObject'],'Resource':'arn:aws:s3:::'+B+'/processed/incremental/*'},{'Effect':'Allow','Action':['es:ESHttpPost'],'Resource':'arn:aws:es:'+R+':'+A+':domain/'+D+'/*'}]);iam.put_role_policy(RoleName=role,PolicyName='bsg-proyecto7-scoped',PolicyDocument=json.dumps(pol))
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('lambda_function.py',code)
