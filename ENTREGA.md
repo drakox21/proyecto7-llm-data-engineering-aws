@@ -32,6 +32,22 @@ flowchart LR
 
 ## Resultados y métricas
 
+### Evaluación adicional del 6 de diciembre
+
+Se compararon tres modalidades en OpenSearch con **20 preguntas elaboradas para el conjunto sintético, dos por cada uno de sus diez temas**. El criterio automático consideró relevante un resultado si el título del manual indicaba el tema esperado; solo se consultaron documentos `raw/manual-*`. No son juicios humanos por fragmento, ni evalúa una respuesta generada por RAG. Los tres métodos obtuvieron 15/20 aciertos en primer lugar y 15/20 entre los cinco primeros, con MRR@5 de 0,75 y cero errores de consulta. Las preguntas acertadas no son necesariamente las mismas entre métodos. La mediana de tiempo de búsqueda desde el cliente, sin generar el embedding, fue 71,22 ms para léxica, 63,09 ms para vectorial y 74,90 ms para híbrida. En varias preguntas ambiguas se recuperaron temas cercanos: por ejemplo, una pregunta sobre información respaldada obtuvo primero un manual de continuidad o despliegues. El reporte completo, con preguntas, etiquetas y resultados, está en S3 `reports/v1/evaluacion-relevancia-20.json`.
+
+La prueba de carga fue controlada: **tres niveles de 10 segundos**, con 1, 3 y 5 clientes, cada uno limitado a dos solicitudes por segundo, sobre una instancia. Se generó un embedding previo y se excluyó su tiempo de las mediciones. No hubo calentamiento.
+
+| Clientes | Consultas con resultado | p50 | p95 | Tasa observada |
+| --- | --- | --- | --- | --- |
+| 1 | 20/20 | 59,47 ms | 227,15 ms | 2/s |
+| 3 | 60/60 | 38,88 ms | 108,81 ms | 6/s |
+| 5 | 100/100 | 48,85 ms | 72,15 ms | 10/s |
+
+Las 180 consultas devolvieron resultados; no hubo errores ni respuestas vacías. Las tasas fueron impuestas por el límite de los clientes y **no representan capacidad máxima**. Los percentiles proceden de muestras cortas y no prueban operación sostenida. El clúster estaba amarillo con un nodo y 10 shards sin asignar antes y después, sin tareas pendientes al terminar. Reporte S3: `reports/v1/carga-controlada-30s.json`. Las dos pruebas usaron 21 invocaciones de Titan y 261 tokens en total; bajo la hipótesis previa de USD 0,02 por millón, son aproximadamente USD 0,00000522 solo por tokens de embeddings, sin otros servicios ni cargos mínimos. Cost Explorer seguía mostrando USD 0 con estado estimado y sin desglose; no es el costo definitivo.
+
+La política `bsg-copia-diaria` se consultó el 6 de diciembre a las 11:26–11:28 de Lima: estaba habilitada, en espera de creación, con primer disparo indicado para el **7 de diciembre a las 02:00, hora de Lima**. En el repositorio había únicamente el snapshot manual `indice-20261206-150632`, `SUCCESS`; por tanto **el automático aún no se había ejecutado**. Tras la hora programada debe consultarse `python snapshot_schedule.py status` y el repositorio; una política habilitada no garantiza que el primer intento termine correctamente.
+
 | Indicador | Resultado observado | Alcance |
 | --- | --- | --- |
 | Ejecución inicial | 300 documentos, 900 fragmentos, 18 690 tokens, 16 s, cero errores registrados | HTML sintético; procesamiento inicial |
@@ -77,7 +93,7 @@ El alta, reproceso y eliminación lógicos se demostraron en un HTML con 3, 2 y 
 7. ETL y chunking: limpieza y tokens en flujo incremental; muestra histórica conserva método original.
 8. Embeddings: 256 dimensiones, S3/OpenSearch, concurrencia y costo parcial; Batch Inference no probado.
 9. Índice: OpenSearch, muestra de latencia y consulta híbrida exploratoria; generación RAG y evaluación de relevancia híbrida no probadas.
-10. Versionamiento: manifiestos, auditoría, operaciones y snapshot restaurado; automatización aún sin primer disparo comprobado.
+10. Versionamiento: manifiestos, auditoría, operaciones y snapshot manual restaurado; primera ejecución automática prevista para el 7 de diciembre a las 02:00 de Lima, aún pendiente al momento de la revisión.
 11. Observabilidad: logs EMF por etapa y por indexador; no hay costo total del proyecto atribuido.
 12. Documentación: README, guía de usuario y administración, esta ficha y presentación; se indican límites y lecciones.
 
