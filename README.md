@@ -100,7 +100,7 @@ La comparación de `compare_embeddings.py` usó 10 fragmentos sintéticos y tres
 
 ## Límites y costos
 
-El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético; el flujo incremental admite también PDF con texto y DOCX. No se realiza OCR: se rechaza el PDF si alguna página carece de texto extraíble; tampoco se admiten PDF cifrados o Word antiguo .doc. DOCX procesa párrafos del cuerpo y omite tablas, encabezados, pies e imágenes. El tamaño máximo es 10 MiB. La comparación de modelos y la prueba de carga son exploratorias y pequeñas; no se han realizado pruebas de alta disponibilidad ni una evaluación estadística amplia. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente. El límite de 150 palabras no es una medición exacta de tokens.
+El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético; el flujo incremental admite PDF y DOCX. El código integra Textract para OCR, pero en esta cuenta una política de control de la organización deniega el servicio: el OCR de PDF escaneados permanece bloqueado. Se rechazan PDF cifrados y Word antiguo .doc. DOCX extrae párrafos y filas de tablas y guarda imágenes en S3; no procesa encabezados ni pies. El tamaño máximo es 10 MiB y el PDF admite hasta 20 páginas. La comparación de modelos y la prueba de carga son exploratorias y pequeñas; no se han realizado pruebas de alta disponibilidad ni una evaluación estadística amplia. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente. El límite de 150 palabras no es una medición exacta de tokens.
 
 ## PDF, DOCX y snapshots programados
 
@@ -115,11 +115,19 @@ python lifecycle.py inspect raw/ejemplo.pdf
 python lifecycle.py delete raw/ejemplo.pdf
 ```
 
-Use `add` solo para claves nuevas y `reprocess` o `delete` para claves existentes. Se valida el archivo antes de sobrescribir el original. La eliminación es lógica y conserva versiones de S3. Los datos DOCX de tablas no se extraen. Los PDF escaneados requieren OCR externo y no se indexan silenciosamente.
+Use `add` solo para claves nuevas y `reprocess` o `delete` para claves existentes. Se valida la estructura antes de sobrescribir el original; si el procesamiento posterior falla, la carga puede quedar parcialmente aplicada. La eliminación es lógica y conserva versiones de S3 e imágenes extraídas. Si Textract deniega el OCR del PDF, el procesamiento falla sin indexar texto inventado. Consulte la ejecución de Step Functions antes de reintentar.
 
 Para actualizar únicamente la Lambda existente desde CloudShell, instala primero las dependencias y prepara el paquete con `processor_lambda.py` como `lambda_function.py`, `etl.py` y el directorio `pypdf` en la raíz del ZIP. Después ejecuta `python deploy_processor.py processor-formats.zip`. No es necesario ejecutar `deploy.py` ni recrear la máquina de estados para esta actualización.
 
 La política nativa `bsg-copia-diaria` está habilitada en OpenSearch 2.17 y programa una copia de `bsg-manuales-v1` en el repositorio S3 `bsg-proyecto7` diariamente a las **02:00, hora de Lima**. El primer disparo programado todavía no se ha verificado; la copia manual y su restauración fueron verificadas por separado. Consultar con `python snapshot_schedule.py status`. OpenSearch mostró los valores predeterminados de eliminación `min_count=1`, `max_count=400`; no hay límite por edad configurado. Las copias y las versiones del bucket pueden generar almacenamiento adicional, por lo que debe revisarse la retención y el gasto. La política depende de que el dominio continúe activo y saludable.
+
+## Tablas e imágenes de Word y OCR
+
+Las tablas DOCX se convierten en filas de texto separadas por `|`. Las imágenes incluidas en `word/media/` se guardan en `processed/media/<sha256-del-documento>/<sha256-de-la-imagen>.<extensión>` y su referencia aparece en un fragmento indexado. El procesador intenta reconocer texto en imágenes PNG y JPEG de hasta 5 MiB con Textract. Si el acceso se deniega conserva la imagen y registra explícitamente que el OCR no está disponible. Otros formatos se conservan sin OCR; no se generan descripciones visuales. Se admiten hasta 20 imágenes y 20 MiB de contenido multimedia descomprimido por DOCX. Las tablas anidadas y la estructura avanzada no se han validado.
+
+Se probó `raw/demo-tabla-imagen.docx` en AWS: el documento produjo cuatro fragmentos, incluidas dos filas de una tabla y una referencia a una imagen PNG de 26 883 bytes guardada en S3. La lectura OCR de esa imagen fue denegada por permisos. Cinco pruebas unitarias pasaron en CloudShell. `demo_ocr.py` genera los documentos de prueba y requiere instalar `pillow` y `python-docx` únicamente para generarlos.
+
+El código de OCR de PDF envía el PDF en S3 a Textract asíncrono cuando alguna página carece de texto extraíble y conserva el texto por página. En la prueba real, AWS devolvió `AccessDeniedException` con una denegación explícita en la política de control de servicios de la organización para `textract:StartDocumentTextDetection`. El archivo `raw/demo-escaneado.pdf` quedó cargado, pero la ejecución falló y no quedó indexado; el OCR no está verificado. El administrador de AWS Organizations debe revisar la política aplicable y permitir las operaciones necesarias de Textract si corresponde; un permiso IAM adicional no anula una denegación explícita. Luego se puede ejecutar `python lifecycle.py reprocess raw/demo-escaneado.pdf`. El trabajo OCR tiene un límite de espera de 80 segundos por intento y puede generar cargos por página.
 
 ## Snapshot, comparación y carga (6 de diciembre de 2026)
 
