@@ -1,0 +1,7 @@
+import os
+import boto3,json,time,statistics
+s=boto3.client('s3',region_name='us-east-2');b=boto3.client('bedrock-runtime',region_name='us-east-2');B=os.environ['PROJECT_BUCKET'];chunks=json.loads(s.get_object(Bucket=B,Key='processed/v1/chunks.json')['Body'].read());queries=['Como recuperar datos con respaldo?','Como proteger accesos de usuario?','Que hacer ante fallas de conectividad?'];res=[]
+for q in queries:
+ d=json.loads(b.invoke_model(modelId='amazon.titan-embed-text-v2:0',body=json.dumps({'inputText':q,'dimensions':256,'normalize':True}))['body'].read()); v=d['embedding']; ranked=sorted(chunks,key=lambda x:sum(a*b for a,b in zip(x['vector'],v)),reverse=True); x=ranked[0];res.append({'query':q,'title':x['title'],'section':x['section'],'text':x['text'],'similarity':round(sum(a*b for a,b in zip(x['vector'],v)),4)})
+lens=[len(x['text'].split()) for x in chunks]; report={'method':'cosine exhaustive over vectors stored in S3, not OpenSearch','results':res,'chunks':len(chunks),'words_min':min(lens),'words_median':statistics.median(lens),'words_max':max(lens),'empty':sum(not x['text'].strip() for x in chunks),'metadata_coverage':sum(all(x.get(k) for k in ('document_id','title','section','source_sha256')) for x in chunks)};s.put_object(Bucket=B,Key='reports/v1/quality.json',Body=json.dumps(report,indent=2,ensure_ascii=False).encode());print(json.dumps(report,ensure_ascii=False))
+
