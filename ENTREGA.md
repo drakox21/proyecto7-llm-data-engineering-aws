@@ -26,7 +26,7 @@ flowchart LR
 
 **Semantic Chunking Pattern:** el flujo incremental parte de secciones o páginas, calcula sus vectores y compara fragmentos vecinos. Si el coseno supera 0,93, calcula un nuevo embedding para el texto fusionado y conserva la fusión solo si su entrada no supera 150 tokens. Si Titan reporta más de 150 tokens, divide el texto y vuelve a medir. El límite incluye el encabezado enviado al modelo; el sufijo identificador del fragmento se añade después y no forma parte de esa entrada. Es una heurística local, no un algoritmo de segmentación semántica global. Las invocaciones adicionales elevan latencia y costo, por lo que el umbral y el tamaño deben ajustarse con una evaluación real.
 
-**Elección de Titan y OpenSearch:** Titan V2 está disponible en la región y devuelve el conteo de tokens; 256 dimensiones reducen el tamaño del vector frente a 1024. En una muestra de 10 fragmentos y tres preguntas, Titan y Cohere acertaron 3/3; esto no demuestra superioridad general. El tiempo medido no es comparable porque Titan usó 13 solicitudes individuales y Cohere dos solicitudes por lotes. OpenSearch ya estaba disponible en AWS, permite recuperación vectorial e integración posterior con RAG. Su capacidad de búsqueda híbrida es una posibilidad del producto, pero no está implementada ni medida en esta demostración. No se ha implementado generación de respuestas RAG.
+**Elección de Titan y OpenSearch:** Titan V2 está disponible en la región y devuelve el conteo de tokens; 256 dimensiones reducen el tamaño del vector frente a 1024. En una muestra de 10 fragmentos y tres preguntas, Titan y Cohere acertaron 3/3; esto no demuestra superioridad general. El tiempo medido no es comparable porque Titan usó 13 solicitudes individuales y Cohere dos solicitudes por lotes. OpenSearch permite recuperación vectorial e integración posterior con RAG. Una consulta exploratoria combinó coincidencia textual y kNN, y devolvió documentos relacionados con copias de seguridad; los pesos no están calibrados y no se comparó su relevancia con otras estrategias. `python hybrid_search.py` reproduce la consulta y guarda `reports/v1/busqueda-hibrida.json`. No se ha implementado generación de respuestas RAG.
 
 **Optimización:** el procesamiento inicial usa hasta cinco solicitudes simultáneas y la indexación incremental agrupa hasta 100 documentos de índice por operación bulk. Esto es concurrencia y agrupación de indexación, no una ejecución de Bedrock Batch Inference. La comparación con Cohere sí usó dos llamadas por lotes en la muestra. No se ha ejecutado un trabajo masivo de Bedrock Batch.
 
@@ -76,7 +76,7 @@ El alta, reproceso y eliminación lógicos se demostraron en un HTML con 3, 2 y 
 6. Arquitectura: diagrama Mermaid y servicios implementados.
 7. ETL y chunking: limpieza y tokens en flujo incremental; muestra histórica conserva método original.
 8. Embeddings: 256 dimensiones, S3/OpenSearch, concurrencia y costo parcial; Batch Inference no probado.
-9. Índice: OpenSearch y muestra de latencia; búsqueda híbrida y RAG no probados.
+9. Índice: OpenSearch, muestra de latencia y consulta híbrida exploratoria; generación RAG y evaluación de relevancia híbrida no probadas.
 10. Versionamiento: manifiestos, auditoría, operaciones y snapshot restaurado; automatización aún sin primer disparo comprobado.
 11. Observabilidad: logs EMF por etapa y por indexador; no hay costo total del proyecto atribuido.
 12. Documentación: README, guía de usuario y administración, esta ficha y presentación; se indican límites y lecciones.
