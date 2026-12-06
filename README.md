@@ -4,6 +4,8 @@
 
 Prototipo académico de ingeniería de datos para búsqueda semántica sobre manuales de infraestructura. Genera documentos sintéticos, extrae secciones, calcula embeddings con Amazon Titan Text Embeddings V2 y los indexa en Amazon OpenSearch. Implementado para el [Proyecto 7 de Diseño de Infraestructura Escalable](https://github.com/arojaspa76/Repo-Diseno-Infraestructura-Escalable/blob/main/projects/Proyecto7_LLM_Data_Engineering_Pipeline.md).
 
+Consulta [ENTREGA.md](ENTREGA.md) para la rúbrica, métricas verificadas, decisiones técnicas y estimación de costos con sus límites.
+
 ## Arquitectura y funcionamiento
 
 ```mermaid
@@ -20,7 +22,7 @@ flowchart LR
  J --> F
 ```
 
-El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y divide cada uno en secciones. Genera vectores normalizados de 256 dimensiones y compara secciones vecinas, fusionándolas si su similitud coseno supera 0,93. Guarda los fragmentos y el manifiesto en S3. `indexer.py` crea el índice vectorial y carga los fragmentos; también ejecuta una consulta de ejemplo. `deploy.py` configura la Lambda de procesamiento y Step Functions; `link-index.py` añade la Lambda de indexación. El procesador incremental limpia HTML con `etl.py`, normaliza Unicode NFC y limita los fragmentos a 150 palabras; fusiona secciones adyacentes si su similitud supera 0,93 y el resultado no supera ese límite. Las palabras son una aproximación, no un recuento exacto de tokens.
+El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y divide cada uno en secciones. Genera vectores normalizados de 256 dimensiones y compara secciones vecinas, fusionándolas si su similitud coseno supera 0,93. Guarda los fragmentos y el manifiesto en S3. `indexer.py` crea el índice vectorial y carga los fragmentos; también ejecuta una consulta de ejemplo. `deploy.py` configura la Lambda de procesamiento y Step Functions; `link-index.py` añade la Lambda de indexación. El procesador incremental actual limpia HTML con `etl.py`, normaliza Unicode NFC y usa el conteo real de Titan para limitar a 150 tokens la entrada de cada fragmento. Fusiona vecinos con similitud superior a 0,93 si el texto combinado también cumple el límite y recalcula su embedding. El sufijo de identificación se añade después de generar el embedding. El procesamiento inicial histórico no utilizó este límite de tokens.
 
 ## Resultados observados
 
@@ -32,7 +34,8 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 ## Archivos
 
 - `pipeline.py`: generación de datos, extracción, embeddings y manifiesto.
-- `etl.py` y `processor_lambda.py`: extracción de HTML, PDF con texto y DOCX, fragmentación, embeddings y métricas.
+- `etl.py`, `token_chunking.py` y `processor_lambda.py`: extracción, límite real de tokens, embeddings y métricas.
+- `quality_distribution.py`: distribución y heurísticas del conjunto inicial.
 - `snapshot_schedule.py`: configuración y consulta de la política diaria de snapshots.
 - `deploy_processor.py` y `demo_formats.py`: actualización del procesador y generación de documentos de prueba.
 - `test_etl.py`: pruebas de limpieza y división de texto.
@@ -100,7 +103,7 @@ La comparación de `compare_embeddings.py` usó 10 fragmentos sintéticos y tres
 
 ## Límites y costos
 
-El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético; el flujo incremental admite PDF y DOCX. El código integra Textract para OCR, pero en esta cuenta una política de control de la organización deniega el servicio: el OCR de PDF escaneados permanece bloqueado. Se rechazan PDF cifrados y Word antiguo .doc. DOCX extrae párrafos y filas de tablas y guarda imágenes en S3; no procesa encabezados ni pies. El tamaño máximo es 10 MiB y el PDF admite hasta 20 páginas. La comparación de modelos y la prueba de carga son exploratorias y pequeñas; no se han realizado pruebas de alta disponibilidad ni una evaluación estadística amplia. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente. El límite de 150 palabras no es una medición exacta de tokens.
+El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético; el flujo incremental admite PDF y DOCX. El código integra Textract para OCR, pero en esta cuenta una política de control de la organización deniega el servicio: el OCR de PDF escaneados permanece bloqueado. Se rechazan PDF cifrados y Word antiguo .doc. DOCX extrae párrafos y filas de tablas y guarda imágenes en S3; no procesa encabezados ni pies. El tamaño máximo es 10 MiB y el PDF admite hasta 20 páginas. La comparación de modelos y la prueba de carga son exploratorias y pequeñas; no se han realizado pruebas de alta disponibilidad ni una evaluación estadística amplia. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente.
 
 ## PDF, DOCX y snapshots programados
 
@@ -117,7 +120,7 @@ python lifecycle.py delete raw/ejemplo.pdf
 
 Use `add` solo para claves nuevas y `reprocess` o `delete` para claves existentes. Se valida la estructura antes de sobrescribir el original; si el procesamiento posterior falla, la carga puede quedar parcialmente aplicada. La eliminación es lógica y conserva versiones de S3 e imágenes extraídas. Si Textract deniega el OCR del PDF, el procesamiento falla sin indexar texto inventado. Consulte la ejecución de Step Functions antes de reintentar.
 
-Para actualizar únicamente la Lambda existente desde CloudShell, instala primero las dependencias y prepara el paquete con `processor_lambda.py` como `lambda_function.py`, `etl.py` y el directorio `pypdf` en la raíz del ZIP. Después ejecuta `python deploy_processor.py processor-formats.zip`. No es necesario ejecutar `deploy.py` ni recrear la máquina de estados para esta actualización.
+Para actualizar únicamente la Lambda existente desde CloudShell, instala primero las dependencias y prepara el paquete con `processor_lambda.py` como `lambda_function.py`, `etl.py`, `token_chunking.py` y el directorio `pypdf` en la raíz del ZIP. Después ejecuta `python deploy_processor.py processor-formats.zip`. No es necesario ejecutar `deploy.py` ni recrear la máquina de estados para esta actualización.
 
 La política nativa `bsg-copia-diaria` está habilitada en OpenSearch 2.17 y programa una copia de `bsg-manuales-v1` en el repositorio S3 `bsg-proyecto7` diariamente a las **02:00, hora de Lima**. El primer disparo programado todavía no se ha verificado; la copia manual y su restauración fueron verificadas por separado. Consultar con `python snapshot_schedule.py status`. OpenSearch mostró los valores predeterminados de eliminación `min_count=1`, `max_count=400`; no hay límite por edad configurado. Las copias y las versiones del bucket pueden generar almacenamiento adicional, por lo que debe revisarse la retención y el gasto. La política depende de que el dominio continúe activo y saludable.
 
