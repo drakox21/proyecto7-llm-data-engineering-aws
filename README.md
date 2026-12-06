@@ -37,6 +37,7 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 - `etl.py`, `token_chunking.py` y `processor_lambda.py`: extracción, límite real de tokens, embeddings y métricas.
 - `quality_distribution.py`: distribución y heurísticas del conjunto inicial.
 - `hybrid_search.py`: consulta exploratoria que combina coincidencia textual y kNN.
+- `evaluacion_entrega.py`: 20 preguntas etiquetadas y carga controlada de 30 segundos.
 - `snapshot_schedule.py`: configuración y consulta de la política diaria de snapshots.
 - `deploy_processor.py` y `demo_formats.py`: actualización del procesador y generación de documentos de prueba.
 - `test_etl.py`: pruebas de limpieza y división de texto.
@@ -134,6 +135,8 @@ Se probó `raw/demo-tabla-imagen.docx` en AWS: el documento produjo cuatro fragm
 El código de OCR de PDF envía el PDF en S3 a Textract asíncrono cuando alguna página carece de texto extraíble y conserva el texto por página. En la prueba real, AWS devolvió `AccessDeniedException` con una denegación explícita en la política de control de servicios de la organización para `textract:StartDocumentTextDetection`. El archivo `raw/demo-escaneado.pdf` quedó cargado, pero la ejecución falló y no quedó indexado; el OCR no está verificado. El administrador de AWS Organizations debe revisar la política aplicable y permitir las operaciones necesarias de Textract si corresponde; un permiso IAM adicional no anula una denegación explícita. Luego se puede ejecutar `python lifecycle.py reprocess raw/demo-escaneado.pdf`. El trabajo OCR tiene un límite de espera de 80 segundos por intento y puede generar cargos por página.
 
 ## Snapshot, comparación y carga (6 de diciembre de 2026)
+
+**Actualización:** al consultar el 6 de diciembre, la política automática estaba habilitada y su primer disparo estaba previsto para el 7 de diciembre a las 02:00 en Lima; solo existía la copia manual. Una evaluación posterior de 20 preguntas sintéticas obtuvo 15/20 aciertos del tema en el primer resultado para cada una de las búsquedas léxica, vectorial e híbrida. Una carga limitada de 30 segundos produjo 180/180 consultas con resultado, con p95 de 72,15 ms al nivel de cinco clientes y una tasa impuesta de 10 solicitudes por segundo. Estos ensayos no demuestran calidad general ni capacidad máxima. Detalles, supuestos y limitaciones en [ENTREGA.md](ENTREGA.md); reportes en S3 `reports/v1/evaluacion-relevancia-20.json` y `reports/v1/carga-controlada-30s.json`.
 
 El repositorio nativo `bsg-proyecto7` de OpenSearch guarda copias en el prefijo `snapshots/opensearch/` del bucket del proyecto. El snapshot `indice-20261206-150632` terminó en `SUCCESS`. La restauración en el índice independiente `bsg-restauracion-20261206150655` recuperó 900 fragmentos, iguales al recuento del índice original, con un fragmento de índice restaurado correctamente. La validación comprueba el recuento, no la igualdad completa del contenido ni la búsqueda restaurada. El índice restaurado se conserva para la demostración y ocupa almacenamiento adicional. `reports/v1/snapshot.json` registra la captura y `reports/v1/restauracion.json` la validación: el primer archivo representa el estado anterior a la prueba de restauración.
 
