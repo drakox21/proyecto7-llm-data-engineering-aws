@@ -1,5 +1,7 @@
 # Pipeline documental para LLM en AWS
 
+**Autor: Carlos Upson**
+
 Prototipo académico de ingeniería de datos para búsqueda semántica sobre manuales de infraestructura. Genera documentos sintéticos, extrae secciones, calcula embeddings con Amazon Titan Text Embeddings V2 y los indexa en Amazon OpenSearch. Implementado para el [Proyecto 7 de Diseño de Infraestructura Escalable](https://github.com/arojaspa76/Repo-Diseno-Infraestructura-Escalable/blob/main/projects/Proyecto7_LLM_Data_Engineering_Pipeline.md).
 
 ## Arquitectura y funcionamiento
@@ -34,6 +36,7 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 - `test_etl.py`: pruebas de limpieza y división de texto.
 - `benchmark_manifest.py`: manifiesto del índice y muestra de latencias.
 - `compare_embeddings.py`: comparación pequeña de las dimensiones 256 y 1024 de Titan V2.
+- `advanced_validation.py`: snapshot nativo y restauración separada, comparación de modelos y prueba de carga acotada.
 - `indexer.py`: creación y carga del índice y consulta de ejemplo.
 - `deploy.py`: despliegue inicial de Lambda, roles y Step Functions.
 - `link-index.py`: Lambda de indexación y conexión al flujo.
@@ -95,7 +98,34 @@ La comparación de `compare_embeddings.py` usó 10 fragmentos sintéticos y tres
 
 ## Límites y costos
 
-El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético. El procesador incremental usa HTMLParser con reglas simples; PDF y Word no están implementados. No se crean snapshots restaurables ni versiones independientes del índice. La evaluación de búsqueda y la medición de latencia son muestras pequeñas; no se han realizado pruebas de alta disponibilidad ni una comparación formal de modelos. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente. El límite de 150 palabras no es una medición exacta de tokens.
+El procesamiento inicial `pipeline.py` sigue limitado al HTML sintético. El procesador incremental usa HTMLParser con reglas simples; PDF y Word no están implementados. La comparación de modelos y la prueba de carga son exploratorias y pequeñas; no se han realizado pruebas de alta disponibilidad ni una evaluación estadística amplia. La Lambda incremental emite métricas EMF automáticamente; las métricas de la ejecución inicial fueron publicadas manualmente. El límite de 150 palabras no es una medición exacta de tokens. La copia se creó manualmente; no existe programación automática ni política de retención.
+
+## Snapshot, comparación y carga (6 de diciembre de 2026)
+
+El repositorio nativo `bsg-proyecto7` de OpenSearch guarda copias en el prefijo `snapshots/opensearch/` del bucket del proyecto. El snapshot `indice-20261206-150632` terminó en `SUCCESS`. La restauración en el índice independiente `bsg-restauracion-20261206150655` recuperó 900 fragmentos, iguales al recuento del índice original, con un fragmento de índice restaurado correctamente. La validación comprueba el recuento, no la igualdad completa del contenido ni la búsqueda restaurada. El índice restaurado se conserva para la demostración y ocupa almacenamiento adicional. `reports/v1/snapshot.json` registra la captura y `reports/v1/restauracion.json` la validación: el primer archivo representa el estado anterior a la prueba de restauración.
+
+La comparación utilizó 10 fragmentos de procedimientos sintéticos y tres preguntas etiquetadas, con vectores de 256 dimensiones y similitud coseno. Titan Text Embeddings V2 y Cohere Embed v4 acertaron 3 de 3 resultados en primer lugar. Titan realizó 13 llamadas individuales (1,35 s) y Cohere dos llamadas por lotes (0,46 s), por lo que los tiempos no son una comparación equivalente de latencia. Se usó el perfil regional `us.cohere.embed-v4:0`. Los datos y resultados están en `reports/v1/comparacion-modelos.json`; esta muestra no permite concluir superioridad general.
+
+Se ejecutaron 20 búsquedas por nivel, con 1, 3 y 5 solicitudes concurrentes, contra una instancia, sin calentamiento y excluyendo la generación del embedding. Las 60 búsquedas devolvieron resultados. Los tiempos son del cliente y la tasa es observada para cada ráfaga, no una capacidad garantizada.
+
+| Concurrencia | Correctas | p50 | p95 | Consultas por segundo |
+| --- | --- | --- | --- | --- |
+| 1 | 20/20 | 24,79 ms | 151,70 ms | 5,66 |
+| 3 | 20/20 | 28,52 ms | 51,25 ms | 17,16 |
+| 5 | 20/20 | 181,77 ms | 287,37 ms | 24,26 |
+
+Informe: `reports/v1/prueba-carga.json`. Con solo 20 mediciones por nivel, los percentiles son sensibles a valores extremos y no sustituyen una prueba sostenida de capacidad.
+
+Para reproducir desde CloudShell, con permisos apropiados y las variables `PROJECT_BUCKET` y `AWS_DEFAULT_REGION` configuradas:
+
+```bash
+python advanced_validation.py snapshot
+python advanced_validation.py restore --snapshot-name NOMBRE_DEL_SNAPSHOT
+python advanced_validation.py compare
+python advanced_validation.py load
+```
+
+El snapshot crea o reutiliza un rol IAM del proyecto con permisos sobre el prefijo de copias y registra el repositorio; requiere `iam:PassRole`. La restauración crea un índice nuevo con nombre temporal y lo conserva para inspección. Estas operaciones y el dominio OpenSearch pueden generar costos; después de la presentación revisa los recursos y retención en AWS. No ejecutar las pruebas de carga sobre un entorno de producción sin ajustar sus límites.
 
 Los servicios AWS pueden generar cargos; OpenSearch sigue cobrando mientras el dominio esté activo. Los presupuestos y alertas no detienen recursos automáticamente. Consulta los precios vigentes y elimina los recursos de prueba cuando ya no se necesiten, tras conservar la información que corresponda.
 
