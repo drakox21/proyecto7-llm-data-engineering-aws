@@ -15,6 +15,7 @@ buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
  z.writestr('lambda_function.py',code)
  z.write(Path(__file__).with_name('etl.py'), 'etl.py')
+ z.write(Path(__file__).with_name('token_chunking.py'), 'token_chunking.py')
  root=Path(pypdf.__file__).parent
  for p in root.rglob('*'):
   if p.is_file() and '__pycache__' not in p.parts: z.write(p,'pypdf/'+str(p.relative_to(root)))
