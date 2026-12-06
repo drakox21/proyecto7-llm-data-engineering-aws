@@ -1,11 +1,11 @@
-"""Procesa HTML, genera embeddings y emite métricas por documento."""
+"""Procesa HTML, PDF y DOCX, genera embeddings y emite métricas."""
 import hashlib
 import json
 import math
 import os
 import time
 import boto3
-from etl import extract
+from etl import extract_document
 
 s3 = boto3.client('s3')
 bedrock = boto3.client('bedrock-runtime')
@@ -16,11 +16,11 @@ MODEL = 'amazon.titan-embed-text-v2:0'
 def handler(event, context):
     started = time.monotonic()
     key = event['key']
-    if not key.startswith('raw/') or '/' in key[4:] or not key.endswith('.html'):
+    if not key.startswith('raw/') or '/' in key[4:] or not key.lower().endswith(('.html', '.pdf', '.docx')):
         raise ValueError('Clave no admitida')
     try:
         raw = s3.get_object(Bucket=BUCKET, Key=key)['Body'].read()
-        title, sections = extract(raw)
+        title, sections = extract_document(raw, key)
         sha = hashlib.sha256(raw).hexdigest()
         chunks, tokens = [], 0
         for section in sections:
