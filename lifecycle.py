@@ -1,4 +1,4 @@
-"""Operaciones manuales sobre un documento HTML de la demostración."""
+"""Operaciones manuales sobre un documento HTML, PDF o DOCX."""
 import argparse
 import datetime
 import hashlib
@@ -12,6 +12,7 @@ import urllib3
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 from botocore.exceptions import ClientError
+from etl import extract_document
 
 REGION = os.environ.get('AWS_DEFAULT_REGION', 'us-east-2')
 BUCKET = os.environ['PROJECT_BUCKET']
@@ -76,11 +77,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['add', 'reprocess', 'delete', 'inspect'])
     parser.add_argument('key', help='Clave bajo raw/, por ejemplo raw/manual-nuevo.html')
-    parser.add_argument('--file', help='Archivo HTML local para add o reprocess')
+    parser.add_argument('--file', help='Archivo HTML, PDF o DOCX local para add o reprocess')
     args = parser.parse_args()
     key = args.key
-    if not key.startswith('raw/') or '/' in key[4:] or not key.endswith('.html') or len(key) <= 9:
-        parser.error('Use un archivo HTML directamente bajo raw/.')
+    if not key.startswith('raw/') or '/' in key[4:] or not key.lower().endswith(('.html', '.pdf', '.docx')) or not pathlib.PurePosixPath(key).stem:
+        parser.error('Use un archivo HTML, PDF o DOCX directamente bajo raw/.')
     active = exists(key)
     if args.operation == 'inspect':
         print(json.dumps({'key': key, 'active': active, 'indexed_chunks': count(key)}))
@@ -93,7 +94,9 @@ def main():
         parser.error('delete no acepta --file')
     if args.file:
         raw = pathlib.Path(args.file).read_bytes()
-        s3.put_object(Bucket=BUCKET, Key=key, Body=raw, ContentType='text/html; charset=utf-8')
+        extract_document(raw, key)  # Evita reemplazar el original con un documento inválido.
+        types = {'.html': 'text/html; charset=utf-8', '.pdf': 'application/pdf', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+        s3.put_object(Bucket=BUCKET, Key=key, Body=raw, ContentType=types[pathlib.PurePosixPath(key).suffix.lower()])
     before = count(key)
     if args.operation == 'delete':
         result = request('/' + INDEX + '/_delete_by_query?refresh=true', {'query': {'term': {'document_id': key}}})
