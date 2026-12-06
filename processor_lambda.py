@@ -1,16 +1,57 @@
-"""Procesa HTML, PDF y DOCX, genera embeddings y emite métricas."""
+"""Procesa documentos, aplica OCR, genera embeddings y emite métricas."""
 import hashlib
 import json
 import math
 import os
 import time
+import pathlib
 import boto3
 from etl import extract_document
 
 s3 = boto3.client('s3')
 bedrock = boto3.client('bedrock-runtime')
+textract = boto3.client('textract')
 BUCKET = os.environ['BUCKET']
 MODEL = 'amazon.titan-embed-text-v2:0'
+
+
+def pdf_ocr(key):
+    """OCR asíncrono limitado a 80 segundos; procesa todo el PDF en S3."""
+    job = textract.start_document_text_detection(DocumentLocation={'S3Object': {'Bucket': BUCKET, 'Name': key}})['JobId']
+    deadline = time.monotonic() + 80
+    while True:
+        result = textract.get_document_text_detection(JobId=job, MaxResults=1000)
+        status = result['JobStatus']
+        if status == 'SUCCEEDED':
+            break
+        if status != 'IN_PROGRESS':
+            raise RuntimeError('OCR PDF falló o fue parcial: ' + status + ' ' + result.get('StatusMessage', ''))
+        if time.monotonic() >= deadline:
+            raise TimeoutError('OCR PDF superó 80 segundos; JobId=' + job)
+        time.sleep(2)
+    pages = {}
+    while True:
+        for block in result.get('Blocks', []):
+            if block.get('BlockType') == 'LINE':
+                pages.setdefault(block.get('Page', 1), []).append(block['Text'])
+        token = result.get('NextToken')
+        if not token:
+            break
+        result = textract.get_document_text_detection(JobId=job, MaxResults=1000, NextToken=token)
+    return {number: ' '.join(lines) for number, lines in pages.items()}
+
+
+def save_image(document_digest, name, data):
+    suffix = pathlib.PurePosixPath(name).suffix.lower()
+    image_digest = hashlib.sha256(data).hexdigest()
+    safe_suffix = suffix if suffix in ('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tif', '.tiff', '.svg', '.emf', '.wmf', '.webp') else '.bin'
+    key = 'processed/media/%s/%s%s' % (document_digest, image_digest, safe_suffix)
+    s3.put_object(Bucket=BUCKET, Key=key, Body=data)
+    text = ''
+    if suffix in ('.png', '.jpg', '.jpeg') and len(data) <= 5 * 1024 * 1024:
+        result = textract.detect_document_text(Document={'Bytes': data})
+        text = ' '.join(b['Text'] for b in result.get('Blocks', []) if b.get('BlockType') == 'LINE')
+    return 'Imagen extraída %s. S3: %s. %s' % (name, key, ('Texto OCR: ' + text) if text else 'Sin texto OCR reconocido o formato no compatible con OCR.')
 
 
 def handler(event, context):
@@ -20,8 +61,9 @@ def handler(event, context):
         raise ValueError('Clave no admitida')
     try:
         raw = s3.get_object(Bucket=BUCKET, Key=key)['Body'].read()
-        title, sections = extract_document(raw, key)
         sha = hashlib.sha256(raw).hexdigest()
+        title, sections = extract_document(raw, key, pdf_ocr=lambda: pdf_ocr(key),
+            image_handler=lambda name, data: save_image(sha, name, data))
         chunks, tokens = [], 0
         for section in sections:
             response = bedrock.invoke_model(modelId=MODEL, body=json.dumps({
