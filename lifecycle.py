@@ -94,7 +94,7 @@ def main():
         parser.error('delete no acepta --file')
     if args.file:
         raw = pathlib.Path(args.file).read_bytes()
-        extract_document(raw, key)  # Evita reemplazar el original con un documento inválido.
+        extract_document(raw, key, validate_only=True)  # Valida estructura sin generar cargos de OCR.
         types = {'.html': 'text/html; charset=utf-8', '.pdf': 'application/pdf', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
         s3.put_object(Bucket=BUCKET, Key=key, Body=raw, ContentType=types[pathlib.PurePosixPath(key).suffix.lower()])
     before = count(key)
