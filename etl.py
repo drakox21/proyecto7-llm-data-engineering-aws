@@ -81,8 +81,8 @@ def extract(raw, max_words=150):
     return parser.title, sections
 
 
-def extract_document(raw, filename, max_words=150):
-    """Extrae contenido sin OCR; rechaza páginas PDF sin texto y DOC antiguos."""
+def extract_document(raw, filename, max_words=150, pdf_ocr=None, image_handler=None, validate_only=False):
+    """Extrae texto y tablas; delega el OCR y almacenamiento a callbacks explícitos."""
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise ValueError('El archivo debe tener entre 1 byte y 10 MiB')
     if max_words < 1:
@@ -99,11 +99,19 @@ def extract_document(raw, filename, max_words=150):
             raise ValueError('No se admiten PDF cifrados')
         if not reader.pages:
             raise ValueError('PDF sin páginas')
-        for number, page in enumerate(reader.pages, 1):
-            text = normalize(page.extract_text() or '')
-            if not text:
-                raise ValueError('Página %s sin texto extraíble; requiere OCR' % number)
-            parts.append(('Página %s' % number, text))
+        if len(reader.pages) > 20:
+            raise ValueError('Máximo 20 páginas por documento')
+        page_texts = [normalize(page.extract_text() or '') for page in reader.pages]
+        if any(not text for text in page_texts) and not validate_only:
+            if pdf_ocr is None:
+                raise ValueError('PDF requiere OCR')
+            ocr_pages = pdf_ocr()
+            page_texts = [text or normalize(ocr_pages.get(number, '')) for number, text in enumerate(page_texts, 1)]
+            if any(not text for text in page_texts):
+                raise ValueError('OCR no encontró texto en una o más páginas')
+        for number, text in enumerate(page_texts, 1):
+            if text:
+                parts.append(('Página %s' % number, text))
     elif ext == '.docx':
         ns = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -111,11 +119,26 @@ def extract_document(raw, filename, max_words=150):
             if info.file_size > 20 * 1024 * 1024:
                 raise ValueError('DOCX descomprimido demasiado grande')
             root = ET.fromstring(archive.read(info))
+            images = [i for i in archive.infolist() if i.filename.startswith('word/media/') and not i.is_dir()]
+            if len(images) > 20 or sum(i.file_size for i in images) > 20 * 1024 * 1024:
+                raise ValueError('DOCX excede el límite de 20 imágenes o 20 MiB descomprimidos')
+            media = [(pathlib.PurePosixPath(i.filename).name, archive.read(i)) for i in images]
         body = root.find('w:body', ns)
         if body is None:
             raise ValueError('DOCX sin cuerpo')
         heading = 'Contenido'
-        for paragraph in body.findall('w:p', ns):
+        for node in body:
+            if node.tag == '{%s}tbl' % ns['w']:
+                for row in node.findall('w:tr', ns):
+                    cells = []
+                    for cell in row.findall('w:tc', ns):
+                        cells.append(normalize(' '.join(n.text or '' for n in cell.findall('.//w:t', ns))))
+                    if any(cells):
+                        parts.append((heading + ' / Tabla', ' | '.join(cells)))
+                continue
+            if node.tag != '{%s}p' % ns['w']:
+                continue
+            paragraph = node
             text = normalize(' '.join(n.text or '' for n in paragraph.findall('.//w:t', ns)))
             if not text:
                 continue
@@ -125,6 +148,11 @@ def extract_document(raw, filename, max_words=150):
                 heading = text
             else:
                 parts.append((heading, text))
+        if not validate_only:
+            if media and image_handler is None:
+                raise ValueError('DOCX contiene imágenes y requiere un gestor de imágenes')
+            for name, data in media:
+                parts.append(('Imagen / ' + name, image_handler(name, data)))
     else:
         raise ValueError('Formato no admitido: use HTML, PDF o DOCX')
     sections = []
@@ -132,7 +160,7 @@ def extract_document(raw, filename, max_words=150):
         words = text.split()
         for offset in range(0, len(words), max_words):
             sections.append({'section': heading, 'text': ' '.join(words[offset:offset + max_words])})
-    if not sections:
+    if not sections and not validate_only:
         raise ValueError('Documento sin texto extraíble')
     return title, sections
 
