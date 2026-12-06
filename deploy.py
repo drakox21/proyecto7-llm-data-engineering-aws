@@ -1,17 +1,9 @@
 import os
 import boto3,json,time,io,zipfile
 A=os.environ['AWS_ACCOUNT_ID'];R='us-east-2';B=os.environ['PROJECT_BUCKET'];iam=boto3.client('iam');lm=boto3.client('lambda',region_name=R);sf=boto3.client('stepfunctions',region_name=R)
-code='''import boto3,json,re,hashlib,math,os
-s=boto3.client("s3"); b=boto3.client("bedrock-runtime"); B=os.environ["BUCKET"]
-def handler(event,context):
- key=event["key"]
- if not key.startswith("raw/"): raise ValueError("Invalid source")
- raw=s.get_object(Bucket=B,Key=key)["Body"].read(); text=raw.decode("utf-8"); title=re.search("<h1>(.*?)</h1>",text).group(1); chunks=[]
- for h,t in re.findall("<h2>(.*?)</h2><p>(.*?)</p>",text):
-  data=json.loads(b.invoke_model(modelId="amazon.titan-embed-text-v2:0",body=json.dumps({"inputText":h+". "+t,"dimensions":256,"normalize":True}))["body"].read())
-  chunks.append({"document_id":key,"title":title,"section":h,"text":t,"vector":data["embedding"],"source_sha256":hashlib.sha256(raw).hexdigest()})
- result="processed/incremental/"+key.split("/")[-1]+".json"; s.put_object(Bucket=B,Key=result,Body=json.dumps(chunks).encode()); print(json.dumps({"source":key,"output":result,"chunks":len(chunks)}));return {"source":key,"output":result,"chunks":len(chunks)}
-'''
+from pathlib import Path
+code=Path(__file__).with_name('processor_lambda.py').read_text(encoding='utf-8')
+
 def role(name,service,pol):
  trust={'Version':'2012-10-17','Statement':[{'Effect':'Allow','Principal':{'Service':service},'Action':'sts:AssumeRole'}]}
  try: arn=iam.create_role(RoleName=name,AssumeRolePolicyDocument=json.dumps(trust))['Role']['Arn']
@@ -19,11 +11,13 @@ def role(name,service,pol):
  iam.put_role_policy(RoleName=name,PolicyName='bsg-proyecto7-scoped',PolicyDocument=json.dumps({'Version':'2012-10-17','Statement':pol}));return arn
 lr=role('bsg-proyecto7-lambda','lambda.amazonaws.com',[{'Effect':'Allow','Action':['s3:GetObject'],'Resource':'arn:aws:s3:::'+B+'/raw/*'},{'Effect':'Allow','Action':['s3:PutObject'],'Resource':'arn:aws:s3:::'+B+'/processed/incremental/*'},{'Effect':'Allow','Action':['bedrock:InvokeModel'],'Resource':'arn:aws:bedrock:'+R+'::foundation-model/amazon.titan-embed-text-v2:0'},{'Effect':'Allow','Action':['logs:CreateLogGroup','logs:CreateLogStream','logs:PutLogEvents'],'Resource':'arn:aws:logs:'+R+':'+A+':log-group:/aws/lambda/bsg-proyecto7-processor:*'}])
 buf=io.BytesIO()
-with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('lambda_function.py',code)
+with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+ z.writestr('lambda_function.py',code)
+ z.write(Path(__file__).with_name('etl.py'), 'etl.py')
 for attempt in range(10):
  try:
   f=lm.create_function(FunctionName='bsg-proyecto7-processor',Runtime='python3.12',Role=lr,Handler='lambda_function.handler',Code={'ZipFile':buf.getvalue()},Timeout=120,MemorySize=256,Environment={'Variables':{'BUCKET':B}});break
- except lm.exceptions.ResourceConflictException: f=lm.get_function(FunctionName='bsg-proyecto7-processor')['Configuration'];break
+ except lm.exceptions.ResourceConflictException: f=lm.update_function_code(FunctionName='bsg-proyecto7-processor',ZipFile=buf.getvalue());break
  except lm.exceptions.InvalidParameterValueException:
   if attempt==9:raise
   time.sleep(10)
