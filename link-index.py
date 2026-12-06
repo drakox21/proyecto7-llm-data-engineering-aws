@@ -5,6 +5,7 @@ from pathlib import Path
 code=Path(__file__).with_name('lifecycle_indexer.py').read_text(encoding='utf-8')
 
 role='bsg-proyecto7-lambda'; pol=iam.get_role_policy(RoleName=role,PolicyName='bsg-proyecto7-scoped')['PolicyDocument'];pol['Statement'].extend([{'Effect':'Allow','Action':['s3:GetObject'],'Resource':'arn:aws:s3:::'+B+'/processed/incremental/*'},{'Effect':'Allow','Action':['es:ESHttpPost'],'Resource':'arn:aws:es:'+R+':'+A+':domain/'+D+'/*'}]);iam.put_role_policy(RoleName=role,PolicyName='bsg-proyecto7-scoped',PolicyDocument=json.dumps(pol))
+iam.put_role_policy(RoleName=role,PolicyName='bsg-proyecto7-indexer-logs',PolicyDocument=json.dumps({'Version':'2012-10-17','Statement':[{'Effect':'Allow','Action':['logs:CreateLogGroup','logs:CreateLogStream','logs:PutLogEvents'],'Resource':'arn:aws:logs:'+R+':'+A+':log-group:/aws/lambda/bsg-proyecto7-indexer:*'}]}))
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('lambda_function.py',code)
 try: fn=lm.create_function(FunctionName='bsg-proyecto7-indexer',Runtime='python3.12',Role='arn:aws:iam::'+A+':role/'+role,Handler='lambda_function.handler',Code={'ZipFile':buf.getvalue()},Timeout=300,MemorySize=512,Environment={'Variables':{'BUCKET':B,'ENDPOINT':endpoint}})['FunctionArn']
