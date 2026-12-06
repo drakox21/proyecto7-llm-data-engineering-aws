@@ -42,7 +42,7 @@ manifest = {'created_utc': now.isoformat(), 'index': INDEX, 'documents': len(doc
             'chunks': total, 'embeddings': len(hits), 'dataset_sha256': signature,
             'benchmark': {'query': question, 'requests': 5, 'latency_ms': latencies,
                           'median_ms': round(statistics.median(latencies), 2),
-                          'method': 'client-side elapsed time; sequential warm searches; excludes embedding generation',
+                          'method': 'client-side elapsed time; five sequential searches; excludes embedding generation',
                           'top_titles': [h['_source'].get('title') for h in response['hits']['hits']]}}
 key = 'manifests/index_versions/' + now.strftime('%Y%m%dT%H%M%S%fZ') + '.json'
 s3.put_object(Bucket=BUCKET, Key=key, Body=json.dumps(manifest, indent=2, ensure_ascii=False).encode(), ContentType='application/json')
