@@ -33,6 +33,8 @@ El procesamiento inicial usa `pipeline.py`: crea 300 manuales HTML simulados y d
 - `indexer.py`: creación y carga del índice y consulta de ejemplo.
 - `deploy.py`: despliegue inicial de Lambda, roles y Step Functions.
 - `link-index.py`: Lambda de indexación y conexión al flujo.
+- `lifecycle.py`: alta, reprocesamiento, eliminación lógica e inspección de un documento.
+- `lifecycle_indexer.py`: Lambda que sustituye los fragmentos anteriores del documento.
 - `quality.py` y `quality-context.py`: exploración preliminar de calidad.
 - `Dockerfile`: imagen multietapa sin usuario root; ejecuta el procesamiento inicial.
 
@@ -60,9 +62,26 @@ python link-index.py
 
 En la ejecución inicial, la construcción y prueba de la imagen Docker fue satisfactoria; no se desplegó en ECS. Para construirla: `docker build -t bsg-proyecto7 .`.
 
+## Altas, reprocesamiento y eliminación
+
+Desde CloudShell, con `PROJECT_BUCKET` y la región configurados, se operan documentos individuales con HTML del formato sintético del proyecto. El flujo se inicia de forma manual mediante el script, no por un portal ni por un evento automático de S3.
+
+```bash
+python lifecycle.py add raw/ejemplo.html --file ejemplo-v1.html
+python lifecycle.py reprocess raw/ejemplo.html --file ejemplo-v2.html
+python lifecycle.py inspect raw/ejemplo.html
+python lifecycle.py delete raw/ejemplo.html
+```
+
+El alta carga el HTML, ejecuta Step Functions y verifica el número de fragmentos indexados. El reprocesamiento puede recibir otro archivo o volver a procesar el actual; elimina del índice las secciones antiguas y carga las nuevas. La eliminación retira los fragmentos de OpenSearch y crea marcadores de eliminación para el original y la salida incremental de S3. Cada operación exitosa escribe un registro en `manifests/changes/` con fecha, acción, recuentos y, para alta o reprocesamiento, hash y ejecución. El bucket tiene versionado: las versiones anteriores permanecen y pueden generar cargos. La salida histórica agregada `processed/v1/chunks.json`, los manifiestos y los reportes anteriores no se modifican; por ello no es una purga definitiva de todos los rastros.
+
+Prueba realizada: alta con **3** fragmentos, reprocesamiento con **2** (se eliminó una sección antigua) y eliminación con **0** fragmentos y documento inactivo. Se conservaron dos versiones del original y un marcador de eliminación en S3.
+
+El proceso es secuencial y no transaccional: no ejecutar operaciones simultáneas sobre un mismo documento. Si falla una operación, puede quedar un estado parcial entre S3 y OpenSearch; revise el estado con `inspect`, el historial de Step Functions y repita el reprocesamiento o la eliminación después de corregir la causa. La indexación sustituye temporalmente fragmentos antiguos antes de completar los nuevos, por lo que puede haber una ventana sin resultados. La eliminación lógica requiere permisos de borrado en S3 y OpenSearch. No es un procedimiento de borrado legal o definitivo.
+
 ## Límites y costos
 
-El extractor usa expresiones regulares para el HTML sintético específico, no un parser general; PDF y Word no están implementados. El flujo incremental no implementa eliminación completa ni versionamiento automatizado del índice, y no se han realizado benchmarks representativos ni pruebas de alta disponibilidad. Las métricas de demostración de CloudWatch se publicaron manualmente. La comparación formal de modelos y la evaluación rigurosa de recuperación permanecen pendientes.
+El extractor usa expresiones regulares para el HTML sintético específico, no un parser general; PDF y Word no están implementados. El registro incremental conserva un evento por operación, pero no crea versiones independientes ni snapshots automáticos del índice. No se han realizado benchmarks representativos ni pruebas de alta disponibilidad. Las métricas de demostración de CloudWatch se publicaron manualmente. La comparación formal de modelos y la evaluación rigurosa de recuperación permanecen pendientes.
 
 Los servicios AWS pueden generar cargos; OpenSearch sigue cobrando mientras el dominio esté activo. Los presupuestos y alertas no detienen recursos automáticamente. Consulta los precios vigentes y elimina los recursos de prueba cuando ya no se necesiten, tras conservar la información que corresponda.
 
