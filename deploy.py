@@ -1,5 +1,6 @@
 import os
 import boto3,json,time,io,zipfile
+import pypdf
 A=os.environ['AWS_ACCOUNT_ID'];R='us-east-2';B=os.environ['PROJECT_BUCKET'];iam=boto3.client('iam');lm=boto3.client('lambda',region_name=R);sf=boto3.client('stepfunctions',region_name=R)
 from pathlib import Path
 code=Path(__file__).with_name('processor_lambda.py').read_text(encoding='utf-8')
@@ -14,6 +15,9 @@ buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
  z.writestr('lambda_function.py',code)
  z.write(Path(__file__).with_name('etl.py'), 'etl.py')
+ root=Path(pypdf.__file__).parent
+ for p in root.rglob('*'):
+  if p.is_file() and '__pycache__' not in p.parts: z.write(p,'pypdf/'+str(p.relative_to(root)))
 for attempt in range(10):
  try:
   f=lm.create_function(FunctionName='bsg-proyecto7-processor',Runtime='python3.12',Role=lr,Handler='lambda_function.handler',Code={'ZipFile':buf.getvalue()},Timeout=120,MemorySize=256,Environment={'Variables':{'BUCKET':B}});break
