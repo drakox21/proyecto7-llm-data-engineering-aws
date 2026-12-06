@@ -1,5 +1,7 @@
 import unittest
-from etl import extract
+import io
+import zipfile
+from etl import extract, extract_document
 
 
 class ExtractionTests(unittest.TestCase):
@@ -14,6 +16,34 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual([x['text'] for x in chunks], ['uno dos', 'tres cuatro', 'cinco'])
         with self.assertRaises(ValueError):
             extract(b'<h1>T</h1><table><tr><td>x</td></tr></table>')
+
+    def test_docx_headings_and_ignore_tables(self):
+        xml = '''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Recuperación</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Restaurar copia</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>omitido</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        </w:body></w:document>'''
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as z:
+            z.writestr('word/document.xml', xml)
+        title, chunks = extract_document(data.getvalue(), 'manual.docx')
+        self.assertEqual(title, 'manual')
+        self.assertEqual(chunks, [{'section': 'Recuperación', 'text': 'Restaurar copia'}])
+
+    def test_pdf_text_and_empty_page(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, NameObject
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=200, height=200)
+        stream = DecodedStreamObject(); stream.set_data(b'BT /F1 12 Tf 20 100 Td (Prueba de respaldo) Tj ET')
+        from pypdf.generic import DictionaryObject
+        page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'): DictionaryObject({NameObject('/F1'): DictionaryObject({NameObject('/Type'): NameObject('/Font'), NameObject('/Subtype'): NameObject('/Type1'), NameObject('/BaseFont'): NameObject('/Helvetica')})})})
+        page[NameObject('/Contents')] = writer._add_object(stream)
+        data=io.BytesIO(); writer.write(data)
+        _, chunks = extract_document(data.getvalue(), 'prueba.pdf')
+        self.assertIn('Prueba de respaldo', chunks[0]['text'])
+        blank=PdfWriter(); blank.add_blank_page(width=200,height=200); data=io.BytesIO(); blank.write(data)
+        with self.assertRaisesRegex(ValueError, 'OCR'):
+            extract_document(data.getvalue(), 'vacio.pdf')
 
 
 if __name__ == '__main__':
